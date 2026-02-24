@@ -119,7 +119,11 @@ def getTable(descUrl: str):
         data = json.loads(dataHttpResp)
         count = 0
         for bms in data:
+            if "md5" not in bms:
+                continue
             md5 = bms["md5"]
+            if md5 is None:
+                continue
             level = str(bms["level"])
             if len(md5)>0 and len(level)>0:
                 if level not in table["level"]:
