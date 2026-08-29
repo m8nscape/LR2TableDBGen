@@ -6,12 +6,11 @@ import json
 import hashlib
 import shutil
 import traceback
+import datetime
 
 # Defaults. GUI overrides these via Settings (config.json)
-PROXY = {
-    'http': 'http://127.0.0.1:10820',
-    'https': 'http://127.0.0.1:10820'
-}
+# Leave empty unless you need a proxy
+PROXY = {}
 
 # Table list. One entry contains one url
 TABLE_LIST = [
@@ -186,6 +185,8 @@ def walkTable(urls: list = None, proxy: dict = None, onProgress=None):
 
 def writeDatabase(tables: list, databasePath: str, dirRoot: str, onProgress=None):
     """Write tables into song.db and generate BMSTABLE folders under dirRoot.
+    Table metadata (name/symbol/count/time) is persisted in a separate
+    lr2tabledbgen_tables table inside song.db.
     Returns number of tables written, or 0 on failure."""
     if len(tables) == 0:
         return 0
@@ -193,6 +194,8 @@ def writeDatabase(tables: list, databasePath: str, dirRoot: str, onProgress=None
     db = sqlite3.connect(databasePath)
     db.execute("DROP TABLE IF EXISTS lr2tabledbgen_entries")
     db.execute("CREATE TABLE lr2tabledbgen_entries(md5 TEXT, tablehash TEXT)")
+    db.execute("CREATE TABLE IF NOT EXISTS lr2tabledbgen_tables("
+               "url TEXT PRIMARY KEY, name TEXT, symbol TEXT, count INTEGER, hash TEXT, time TEXT)")
     if os.path.exists(dirRoot):
         shutil.rmtree(dirRoot)
     os.makedirs(dirRoot)
@@ -231,10 +234,32 @@ def writeDatabase(tables: list, databasePath: str, dirRoot: str, onProgress=None
                 entriesData.append((md5, subhash))
             db.executemany("INSERT INTO lr2tabledbgen_entries(md5,tablehash) VALUES (?,?)", entriesData)
             db.commit()
+        # upsert table metadata
+        db.execute("INSERT OR REPLACE INTO lr2tabledbgen_tables(url,name,symbol,count,hash,time) "
+                   "VALUES (?,?,?,?,?,?)",
+                   (url, name, symbol, countEntries(table), hash,
+                    datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")))
     db.commit()
     db.close()
     if onProgress: onProgress(f"Done. Added {index} table(s).")
     return index
+
+def readTableMeta(databasePath: str) -> dict:
+    """Read table metadata from song.db. Returns {url: {name, symbol, count, hash, time}}."""
+    meta = {}
+    if not os.path.exists(databasePath):
+        return meta
+    try:
+        db = sqlite3.connect(databasePath)
+        db.execute("CREATE TABLE IF NOT EXISTS lr2tabledbgen_tables("
+                   "url TEXT PRIMARY KEY, name TEXT, symbol TEXT, count INTEGER, hash TEXT, time TEXT)")
+        for url, name, symbol, count, hash, time in db.execute(
+                "SELECT url,name,symbol,count,hash,time FROM lr2tabledbgen_tables"):
+            meta[url] = {"name": name, "symbol": symbol, "count": count, "hash": hash, "time": time}
+        db.close()
+    except Exception:
+        pass
+    return meta
 
 if __name__ == "__main__":
     from settings import Settings

@@ -4,7 +4,6 @@ from tkinter import filedialog
 from tkinter import scrolledtext
 import threading
 import queue
-import datetime
 import os
 import sys
 import traceback
@@ -22,6 +21,7 @@ class App:
         self.lr2dir = os.path.dirname(exe)
         self.busy = False
         self.msg_queue = queue.Queue()
+        self.table_meta = {}
 
         self.ui_top = Tk()
         self.ui_top.title("LR2TableDBGen")
@@ -41,12 +41,17 @@ class App:
         self.ui_btn_settings = None
 
         self.build_ui()
+        self.load_meta()
         self.refresh_table_list()
         self.ui_top.after(100, self.poll_queue)
 
     # ---------------------------------------------------------------
     # UI construction
     # ---------------------------------------------------------------
+
+    def load_meta(self):
+        """Read table metadata from song.db (not config.json)."""
+        self.table_meta = gen.readTableMeta(self.song_db_path())
 
     def build_ui(self):
         frame_table_info = Frame(self.ui_top)
@@ -118,6 +123,7 @@ class App:
                 elif kind == "done":
                     self.log(payload)
                     self.set_busy(False)
+                    self.load_meta()
                     self.refresh_table_list()
                 elif kind == "error":
                     self.log(payload)
@@ -141,7 +147,7 @@ class App:
     def refresh_table_list(self):
         self.ui_table_list.delete(0, END)
         for url in self.settings.tableList:
-            meta = self.settings.tableMeta.get(url, {})
+            meta = self.table_meta.get(url, {})
             name = meta.get("name", "")
             if name:
                 self.ui_table_list.insert(END, "%s  |  %s" % (name, url))
@@ -163,7 +169,7 @@ class App:
         time = ""
         if index in range(0, len(self.settings.tableList)):
             url = self.settings.tableList[index]
-            meta = self.settings.tableMeta.get(url, {})
+            meta = self.table_meta.get(url, {})
             name = meta.get("name", "")
             symbol = meta.get("symbol", "")
             count = meta.get("count", "")
@@ -232,7 +238,6 @@ class App:
                 if len(table) > 0:
                     gen.saveTableCache(table)
                     downloaded.append(table)
-                    self.update_meta(table)
                 else:
                     failed.append(url)
             if len(failed) > 0:
@@ -264,15 +269,6 @@ class App:
         if len(self.settings.proxyHttps) > 0:
             proxy['https'] = self.settings.proxyHttps
         return proxy
-
-    def update_meta(self, table):
-        url = table["url"]
-        self.settings.tableMeta[url] = {
-            "name": table["name"],
-            "symbol": table["symbol"],
-            "count": gen.countEntries(table),
-            "time": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-        }
 
     def on_add(self, evt):
         t = Toplevel(self.ui_top)
@@ -311,7 +307,6 @@ class App:
             return
         if messagebox.askyesno(title="Delete", message="Remove %s from the list?" % url):
             self.settings.tableList.remove(url)
-            self.settings.tableMeta.pop(url, None)
             self.save_settings()
             self.refresh_table_list()
 
@@ -320,7 +315,6 @@ class App:
             return
         if messagebox.askyesno(title="Clear", message="Remove ALL tables from the list?"):
             self.settings.tableList = []
-            self.settings.tableMeta = {}
             self.save_settings()
             self.refresh_table_list()
 
@@ -371,6 +365,9 @@ def main():
     exe = ""
     if len(sys.argv) == 1:
         exe = str(filedialog.askopenfilename(title="Select LR2.exe or its variants", defaultextension='.exe'))
+        if len(exe) == 0:
+            # user cancelled the dialog; just quit silently
+            sys.exit(0)
     else:
         exe = sys.argv[1]
 
