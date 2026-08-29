@@ -10,7 +10,10 @@ Generate LR2 (Lunatic Rave 2) table folders from bmstable websites.
 4. **Update** refreshes the selected table, **Update All** refreshes every table
 5. Downloaded tables are cached locally (`tablecache/`) so a single-table update
    does not wipe other tables from `song.db`
-6. Inside LR2 Jukebox, **DELETE** AND ADD *LR2files\CustomFolder\BMSTABLE* folder
+6. After each update the tool **automatically registers BMSTABLE in the LR2
+   jukebox** — it writes the folder rows into `song.db`'s `folder` table and
+   ensures `LR2files\CustomFolder\BMSTABLE\` is listed in `config.xml`
+   (`<jukebox>`). No manual delete/re-add step is needed.
 7. Profit
 
 The subscribed table list and each table's metadata (name/symbol/count/update
@@ -19,9 +22,8 @@ data around. `config.json` only stores tool-level settings (proxy, LR2 path).
 
 ## CLI Usage
 
-`python lr2tabledbgen.py` — same job without the GUI; reads settings from `config.json` and the subscribed table list from `song.db`.
+`python lr2tabledbgen.py` — same job without the GUI; reads settings from `config.json` and the subscribed table list from `song.db`. It also auto-registers BMSTABLE in the jukebox (folder table + `config.xml`).
 
 1. Modify variables (PROXY, TABLE_LIST, LR2PATH) in lr2tabledbgen.py — or fill `config.json` via the GUI
 2. Run script
-3. Inside LR2 Jukebox, **DELETE** AND ADD *LR2files\CustomFolder\BMSTABLE* folder
-4. Profit
+3. Profit

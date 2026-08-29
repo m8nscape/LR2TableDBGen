@@ -357,5 +357,12 @@ if __name__ == "__main__":
         exit(1)
     dirRoot = os.path.join(lr2path, "LR2files", "CustomFolder", "BMSTABLE")
     writeDatabase(tables, databasePath, dirRoot, onProgress=print)
-    print(f"\nAdd {dirRoot} into your LR2 jukebox.")
+    # register the BMSTABLE folder in LR2's jukebox automatically
+    import lr2folder
+    lr2folder.writeFolderRecords(databasePath, dirRoot, lr2path, onProgress=print)
+    configXml = os.path.join(lr2path, "LR2files", "Config", "config.xml")
+    rel = os.path.relpath(dirRoot, lr2path).replace("/", "\\") + "\\"
+    if lr2folder.updateJukeboxXml(configXml, rel):
+        print(f"Added {rel} to jukebox config ({configXml})")
+    print(f"\nAll done. No manual jukebox step needed.")
     os.system("pause")

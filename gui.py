@@ -11,6 +11,7 @@ import traceback
 import songdb
 import lr2config
 import lr2tabledbgen as gen
+import lr2folder
 from settings import Settings
 import parse
 
@@ -261,8 +262,22 @@ class App:
             count = gen.writeDatabase(tables, self.song_db_path(), self.bmstable_dir(),
                                       onProgress=self.log_from_thread)
             if count > 0:
-                self.msg_queue.put(("done", "Finished. Added %d table(s) to song.db\nAdd %s into your LR2 jukebox."
-                                    % (count, self.bmstable_dir())))
+                # register the BMSTABLE folder in LR2's jukebox automatically
+                try:
+                    lr2folder.writeFolderRecords(self.song_db_path(), self.bmstable_dir(),
+                                                 self.lr2dir, onProgress=self.log_from_thread)
+                except Exception as e:
+                    self.log_from_thread("Jukebox folder table update failed: %s" % e)
+                    traceback.print_exc()
+                try:
+                    rel = os.path.relpath(self.bmstable_dir(), self.lr2dir).replace("/", "\\") + "\\"
+                    if lr2folder.updateJukeboxXml(lr2config.lr2config_path, rel):
+                        self.log_from_thread("Added BMSTABLE to jukebox config: %s" % rel)
+                except Exception as e:
+                    self.log_from_thread("Jukebox config update failed: %s" % e)
+                    traceback.print_exc()
+                self.msg_queue.put(("done", "Finished. Added %d table(s) to song.db and registered BMSTABLE in the jukebox."
+                                    % count))
             else:
                 self.msg_queue.put(("error", "writeDatabase returned 0 tables"))
         except Exception as e:
