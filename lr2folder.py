@@ -148,6 +148,32 @@ def writeFolderRecords(databasePath: str, bmstableDir: str, lr2Root: str, onProg
     return len(rows)
 
 
+def removeTableFolderRows(databasePath: str, bmstableRelPath: str, tableHash: str) -> int:
+    """Delete folder rows belonging to one table (matched by its hash, which is
+    part of the generated folder name like 01_<hash>). Returns rows deleted."""
+    if not os.path.exists(databasePath) or not tableHash:
+        return 0
+    db = sqlite3.connect(databasePath)
+    cur = db.execute("DELETE FROM folder WHERE path LIKE ?",
+                     (bmstableRelPath + "%" + tableHash + "%",))
+    db.commit()
+    n = cur.rowcount
+    db.close()
+    return n
+
+
+def removeAllFolderRows(databasePath: str, bmstableRelPath: str) -> int:
+    """Delete every BMSTABLE row from the folder table. Returns rows deleted."""
+    if not os.path.exists(databasePath):
+        return 0
+    db = sqlite3.connect(databasePath)
+    cur = db.execute("DELETE FROM folder WHERE path LIKE ?", (bmstableRelPath + "%",))
+    db.commit()
+    n = cur.rowcount
+    db.close()
+    return n
+
+
 def updateJukeboxXml(configXmlPath: str, bmstableRelPath: str) -> bool:
     """Make sure <path>bmstableRelPath</path> exists under <jukebox> in LR2's
     config.xml (shift_jis). Minimal string surgery keeps the rest of the file

@@ -15,6 +15,20 @@ import lr2folder
 from settings import Settings
 import parse
 
+
+def center_window(win, parent):
+    """Place a Toplevel centered over its parent window."""
+    win.update_idletasks()
+    px = parent.winfo_rootx()
+    py = parent.winfo_rooty()
+    pw = parent.winfo_width()
+    ph = parent.winfo_height()
+    ww = win.winfo_reqwidth()
+    wh = win.winfo_reqheight()
+    x = px + max(0, (pw - ww) // 2)
+    y = py + max(0, (ph - wh) // 2)
+    win.geometry("+%d+%d" % (x, y))
+
 class App:
     def __init__(self, exe: str, settings: Settings):
         self.settings = settings
@@ -46,6 +60,9 @@ class App:
         self.load_tables()
         self.refresh_table_list()
         self.ui_top.after(100, self.poll_queue)
+        # make sure the tool window comes to front after the file dialog closes
+        self.ui_top.lift()
+        self.ui_top.focus_force()
 
     # ---------------------------------------------------------------
     # UI construction
@@ -234,6 +251,9 @@ class App:
     def bmstable_dir(self):
         return os.path.join(self.lr2dir, "LR2files", "CustomFolder", "BMSTABLE")
 
+    def bmstable_rel(self):
+        return os.path.relpath(self.bmstable_dir(), self.lr2dir).replace("/", "\\") + "\\"
+
     def update_worker(self, urls):
         try:
             proxy = self.build_proxy()
@@ -270,9 +290,8 @@ class App:
                     self.log_from_thread("Jukebox folder table update failed: %s" % e)
                     traceback.print_exc()
                 try:
-                    rel = os.path.relpath(self.bmstable_dir(), self.lr2dir).replace("/", "\\") + "\\"
-                    if lr2folder.updateJukeboxXml(lr2config.lr2config_path, rel):
-                        self.log_from_thread("Added BMSTABLE to jukebox config: %s" % rel)
+                    if lr2folder.updateJukeboxXml(lr2config.lr2config_path, self.bmstable_rel()):
+                        self.log_from_thread("Added BMSTABLE to jukebox config: %s" % self.bmstable_rel())
                 except Exception as e:
                     self.log_from_thread("Jukebox config update failed: %s" % e)
                     traceback.print_exc()
@@ -305,6 +324,7 @@ class App:
         ui_btn_ok = Button(uif, text="Add", width=12)
         ui_btn_ok.grid(row=2, column=1, sticky='e', pady=6)
         uif.pack(padx=16, pady=12)
+        center_window(t, self.ui_top)
 
         def on_ok(evt=None):
             url = str(ui_input_url.get()).strip()
@@ -333,7 +353,17 @@ class App:
             messagebox.showwarning(title="Warning", message="Select a table first")
             return
         if messagebox.askyesno(title="Delete", message="Remove %s from the list?" % url):
+            # remember its hash so we can remove the matching folder rows too
+            table_hash = self.table_meta.get(url, {}).get("hash", "")
             gen.removeTable(self.song_db_path(), url)
+            try:
+                if table_hash:
+                    n = lr2folder.removeTableFolderRows(self.song_db_path(), self.bmstable_rel(), table_hash)
+                    if n > 0:
+                        self.log("Removed %d jukebox folder row(s) for deleted table" % n)
+            except Exception as e:
+                self.log("Failed to clean folder rows: %s" % e)
+                traceback.print_exc()
             self.load_tables()
             self.refresh_table_list()
 
@@ -342,6 +372,13 @@ class App:
             return
         if messagebox.askyesno(title="Clear", message="Remove ALL tables from the list?"):
             gen.clearTables(self.song_db_path())
+            try:
+                n = lr2folder.removeAllFolderRows(self.song_db_path(), self.bmstable_rel())
+                if n > 0:
+                    self.log("Removed %d jukebox folder row(s)" % n)
+            except Exception as e:
+                self.log("Failed to clean folder rows: %s" % e)
+                traceback.print_exc()
             self.load_tables()
             self.refresh_table_list()
 
@@ -362,6 +399,7 @@ class App:
         Label(uif_settings).grid(row=4)
         ui_btn_save.grid(row=5, column=1)
         uif_settings.pack(padx=20, pady=20)
+        center_window(t, self.ui_top)
 
         ui_input_proxyHttp.insert(0, self.settings.proxyHttp)
         ui_input_proxyHttps.insert(0, self.settings.proxyHttps)
