@@ -6,6 +6,7 @@ import threading
 import queue
 import os
 import sys
+import re
 import traceback
 
 import songdb
@@ -14,6 +15,17 @@ import lr2tabledbgen as gen
 import lr2folder
 from settings import Settings
 import parse
+
+
+def parse_url_list(text: str) -> list:
+    """Split pasted table URLs. Tolerates Python list syntax such as
+    ["url1", 'url2', ...] as well as one URL per line."""
+    urls = []
+    for part in re.split(r"[\n,]+", text):
+        part = part.strip().strip("[]\"' \t").strip()
+        if part:
+            urls.append(part)
+    return urls
 
 
 def center_window(win, parent):
@@ -314,38 +326,45 @@ class App:
 
     def on_add(self, evt=None):
         t = Toplevel(self.ui_top)
-        t.wm_title("Add Table")
+        t.wm_title("Add Tables")
         uif = Frame(t)
-        Label(uif, text="URL").grid(row=0, column=0, sticky='w')
-        ui_input_url = Entry(uif, width=48)
-        ui_input_url.grid(row=0, column=1, padx=4)
-        Label(uif, text="Example: https://stellabms.xyz/st/table_rec.html",
-              fg='gray').grid(row=1, column=0, columnspan=2, sticky='w')
+        Label(uif, text="Table URLs (one per line; Python list syntax is fine):",
+              anchor='w').grid(row=0, column=0, columnspan=2, sticky='w')
+        ui_input = scrolledtext.ScrolledText(uif, width=64, height=10)
+        ui_input.grid(row=1, column=0, columnspan=2, pady=4)
+        Label(uif, text='Example: ["https://stellabms.xyz/st/table_rec.html", "https://..."]',
+              fg='gray', anchor='w').grid(row=2, column=0, columnspan=2, sticky='w')
         ui_btn_ok = Button(uif, text="Add", width=12)
-        ui_btn_ok.grid(row=2, column=1, sticky='e', pady=6)
+        ui_btn_ok.grid(row=3, column=1, sticky='e', pady=6)
         uif.pack(padx=16, pady=12)
         center_window(t, self.ui_top)
 
         def on_ok(evt=None):
-            url = str(ui_input_url.get()).strip()
-            if len(url) == 0:
-                messagebox.showwarning(title="Warning", message="URL is empty")
-                return
-            if url in self.table_list:
-                messagebox.showwarning(title="Warning", message="This table is already in the list")
+            urls = parse_url_list(ui_input.get("1.0", END))
+            if len(urls) == 0:
+                messagebox.showwarning(title="Warning", message="No URL found")
                 return
             if not os.path.exists(self.song_db_path()):
                 messagebox.showerror(title="Error",
                                      message="song.db not found at %s\nRun LR2 and load songs first." % self.song_db_path())
                 return
-            gen.addTable(self.song_db_path(), url)
+            added = []
+            skipped = []
+            for url in urls:
+                if url in self.table_list:
+                    skipped.append(url)
+                else:
+                    gen.addTable(self.song_db_path(), url)
+                    added.append(url)
             self.load_tables()
             self.refresh_table_list()
+            msg = "Added %d table(s)." % len(added)
+            if len(skipped) > 0:
+                msg += "\nSkipped %d already in the list." % len(skipped)
             t.destroy()
 
         ui_btn_ok.configure(command=on_ok)
-        ui_input_url.bind("<Return>", on_ok)
-        ui_input_url.focus_set()
+        ui_input.focus_set()
 
     def on_delete(self, evt=None):
         url = self.get_selected_url()
