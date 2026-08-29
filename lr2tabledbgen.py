@@ -9,30 +9,18 @@ import traceback
 
 # Uncomment and fill your own proxy url if you need 
 PROXY = {
-    'http': 'http://192.168.200.1:10801',
-    'https': 'http://192.168.200.1:10801'
+    'http': 'http://127.0.0.1:10820',
+    'https': 'http://127.0.0.1:10820'
 }
 
 # Table list. One entry contains one url
 TABLE_LIST = [
-    "http://zris.work/bmstable/insane/insane_header.json",
-    "http://rattoto10.jounin.jp/table_insane.html",
-    "http://rattoto10.jounin.jp/table_overjoy.html",
-    "https://stellabms.xyz/st/table.html",
-    "https://monibms.github.io/Dystopia/dystopia.html",
-    "https://stellabms.xyz/fr/table.html",
-    "https://lets-go-time-hell.github.io/Delay-joy-table/",
-    "https://bms.hexlataia.xyz/tables/archives/MonstaJoy/",
-    "https://bms.hexlataia.xyz/tables/archives/BAECON%E9%9B%A3%E6%98%93%E5%BA%A6%E8%A1%A8/",
-    "http://zris.work/bmstable/scratch/header.json",
-    "https://verticalsub.web.fc2.com/table.html",
-    "https://bms.hexlataia.xyz/tables/hexajoy.html",
-    "https://bms.hexlataia.xyz/tables/archives/Hamstella%E9%9B%A3%E6%98%93%E5%BA%A6%E8%A1%A8/",
-    "https://bms.hexlataia.xyz/tables/archives/gachimijoy/",
+    "https://stellabms.xyz/st/table_rec.html",
+    
 ]
 
 # LR2 Path. The script will modify song.db inside this installation
-LR2PATH = "D:\\bms\\LR2HD"
+LR2PATH = "E:\\LR2HD_K"
 
 ####################################################
 
@@ -52,7 +40,12 @@ def httpRequest(url: str):
     if resp.status != 200:
         return ""
     else:
-        respbody = resp.read().decode()
+        respbodybytes = resp.read()
+        respbody = ""
+        try:
+            respbody = respbodybytes.decode("utf-8")
+        except UnicodeDecodeError:
+            respbody = respbodybytes.decode("shift-jis", errors='ignore')
         resp.close()
         if len(respbody) >= 2 and respbody[0] == '\ufeff':
             return respbody[1:]
