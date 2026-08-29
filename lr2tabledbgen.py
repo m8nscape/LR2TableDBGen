@@ -166,6 +166,8 @@ def getTable(descUrl: str, proxy: dict = None, onProgress=None):
                 table["bms"][level].append(md5)
                 count += 1
         if onProgress: onProgress(f"{descUrl}: {table['name']} | {len(table['level'])} dirs, {count} entries")
+        # timestamp of when this table was actually updated (download finished)
+        table["time"] = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     except Exception as ex:
         table = {}
         if onProgress: onProgress(f"{descUrl}: download failed")
@@ -295,13 +297,15 @@ def writeDatabase(tables: list, databasePath: str, dirRoot: str, onProgress=None
                 entriesData.append((md5, subhash))
             db.executemany("INSERT INTO lr2tabledbgen_entries(md5,tablehash) VALUES (?,?)", entriesData)
             db.commit()
-        # upsert table metadata, preserving the enabled (subscription) flag
+        # upsert table metadata, preserving the enabled (subscription) flag.
+        # time is the table's own update timestamp (set at download finish),
+        # falling back to now for tables without one.
+        update_time = table.get("time") or datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         db.execute("INSERT INTO lr2tabledbgen_tables(url,name,symbol,count,hash,time,enabled) "
                    "VALUES (?,?,?,?,?,?,1) "
                    "ON CONFLICT(url) DO UPDATE SET name=excluded.name, symbol=excluded.symbol, "
                    "count=excluded.count, hash=excluded.hash, time=excluded.time",
-                   (url, name, symbol, countEntries(table), hash,
-                    datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")))
+                   (url, name, symbol, countEntries(table), hash, update_time))
     db.commit()
     db.close()
     if onProgress: onProgress(f"Done. Added {index} table(s).")
