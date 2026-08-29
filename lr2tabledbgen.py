@@ -183,10 +183,72 @@ def walkTable(urls: list = None, proxy: dict = None, onProgress=None):
             tables.append(table)
     return tables
 
+def _ensureTablesTable(db):
+    """Create lr2tabledbgen_tables (subscribed tables + their metadata) if missing.
+    Adds the enabled column to pre-existing tables for backward compat."""
+    db.execute("CREATE TABLE IF NOT EXISTS lr2tabledbgen_tables("
+               "url TEXT PRIMARY KEY, name TEXT, symbol TEXT, count INTEGER, hash TEXT, time TEXT, enabled INTEGER)")
+    cols = [r[1] for r in db.execute("PRAGMA table_info(lr2tabledbgen_tables)")]
+    if "enabled" not in cols:
+        db.execute("ALTER TABLE lr2tabledbgen_tables ADD COLUMN enabled INTEGER")
+
+def readTableList(databasePath: str) -> list:
+    """Read the subscribed table list from song.db (enabled=1, in add order)."""
+    if not os.path.exists(databasePath):
+        return []
+    urls = []
+    try:
+        db = sqlite3.connect(databasePath)
+        _ensureTablesTable(db)
+        for (url,) in db.execute(
+                "SELECT url FROM lr2tabledbgen_tables WHERE COALESCE(enabled,1)=1 ORDER BY rowid"):
+            urls.append(url)
+        db.close()
+    except Exception:
+        pass
+    return urls
+
+def addTable(databasePath: str, url: str):
+    """Subscribe a table url in song.db, keeping any existing metadata."""
+    db = sqlite3.connect(databasePath)
+    _ensureTablesTable(db)
+    db.execute("INSERT INTO lr2tabledbgen_tables(url, enabled) VALUES(?,1) "
+               "ON CONFLICT(url) DO UPDATE SET enabled=1", (url,))
+    db.commit()
+    db.close()
+
+def removeTable(databasePath: str, url: str):
+    """Unsubscribe a table (removes its row entirely)."""
+    db = sqlite3.connect(databasePath)
+    _ensureTablesTable(db)
+    db.execute("DELETE FROM lr2tabledbgen_tables WHERE url=?", (url,))
+    db.commit()
+    db.close()
+
+def clearTables(databasePath: str):
+    """Unsubscribe all tables."""
+    db = sqlite3.connect(databasePath)
+    _ensureTablesTable(db)
+    db.execute("DELETE FROM lr2tabledbgen_tables WHERE COALESCE(enabled,1)=1")
+    db.commit()
+    db.close()
+
+def migrateLegacyTableList(databasePath: str, legacyUrls: list) -> list:
+    """Import a legacy table list (from old config.json) into song.db.
+    Returns the subscribed list afterwards."""
+    if legacyUrls and os.path.exists(databasePath):
+        db = sqlite3.connect(databasePath)
+        _ensureTablesTable(db)
+        for url in legacyUrls:
+            db.execute("INSERT INTO lr2tabledbgen_tables(url, enabled) VALUES(?,1) "
+                       "ON CONFLICT(url) DO UPDATE SET enabled=1", (url,))
+        db.commit()
+        db.close()
+    return readTableList(databasePath)
 def writeDatabase(tables: list, databasePath: str, dirRoot: str, onProgress=None):
     """Write tables into song.db and generate BMSTABLE folders under dirRoot.
-    Table metadata (name/symbol/count/time) is persisted in a separate
-    lr2tabledbgen_tables table inside song.db.
+    Table metadata (name/symbol/count/time) is persisted in the
+    lr2tabledbgen_tables table inside song.db (subscription + metadata).
     Returns number of tables written, or 0 on failure."""
     if len(tables) == 0:
         return 0
@@ -194,8 +256,7 @@ def writeDatabase(tables: list, databasePath: str, dirRoot: str, onProgress=None
     db = sqlite3.connect(databasePath)
     db.execute("DROP TABLE IF EXISTS lr2tabledbgen_entries")
     db.execute("CREATE TABLE lr2tabledbgen_entries(md5 TEXT, tablehash TEXT)")
-    db.execute("CREATE TABLE IF NOT EXISTS lr2tabledbgen_tables("
-               "url TEXT PRIMARY KEY, name TEXT, symbol TEXT, count INTEGER, hash TEXT, time TEXT)")
+    _ensureTablesTable(db)
     if os.path.exists(dirRoot):
         shutil.rmtree(dirRoot)
     os.makedirs(dirRoot)
@@ -234,9 +295,11 @@ def writeDatabase(tables: list, databasePath: str, dirRoot: str, onProgress=None
                 entriesData.append((md5, subhash))
             db.executemany("INSERT INTO lr2tabledbgen_entries(md5,tablehash) VALUES (?,?)", entriesData)
             db.commit()
-        # upsert table metadata
-        db.execute("INSERT OR REPLACE INTO lr2tabledbgen_tables(url,name,symbol,count,hash,time) "
-                   "VALUES (?,?,?,?,?,?)",
+        # upsert table metadata, preserving the enabled (subscription) flag
+        db.execute("INSERT INTO lr2tabledbgen_tables(url,name,symbol,count,hash,time,enabled) "
+                   "VALUES (?,?,?,?,?,?,1) "
+                   "ON CONFLICT(url) DO UPDATE SET name=excluded.name, symbol=excluded.symbol, "
+                   "count=excluded.count, hash=excluded.hash, time=excluded.time",
                    (url, name, symbol, countEntries(table), hash,
                     datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")))
     db.commit()
@@ -251,8 +314,7 @@ def readTableMeta(databasePath: str) -> dict:
         return meta
     try:
         db = sqlite3.connect(databasePath)
-        db.execute("CREATE TABLE IF NOT EXISTS lr2tabledbgen_tables("
-                   "url TEXT PRIMARY KEY, name TEXT, symbol TEXT, count INTEGER, hash TEXT, time TEXT)")
+        _ensureTablesTable(db)
         for url, name, symbol, count, hash, time in db.execute(
                 "SELECT url,name,symbol,count,hash,time FROM lr2tabledbgen_tables"):
             meta[url] = {"name": name, "symbol": symbol, "count": count, "hash": hash, "time": time}
@@ -270,7 +332,6 @@ if __name__ == "__main__":
     if len(s.proxyHttp) > 0 or len(s.proxyHttps) > 0:
         proxy['http'] = s.proxyHttp
         proxy['https'] = s.proxyHttps
-    urls = s.tableList if len(s.tableList) > 0 else TABLE_LIST
     lr2path = s.lr2path if len(s.lr2path) > 0 else LR2PATH
 
     databasePath = os.path.join(lr2path, "LR2files", "Database", "song.db")
@@ -278,6 +339,12 @@ if __name__ == "__main__":
         print(f"{lr2path}: song.db not found. Run LR2 and load songs first")
         os.system("pause")
         exit(1)
+    # subscribed table list lives in song.db; migrate legacy config once, then fall back to defaults
+    urls = readTableList(databasePath)
+    if len(urls) == 0:
+        urls = migrateLegacyTableList(databasePath, s.tableList)
+    if len(urls) == 0:
+        urls = TABLE_LIST
     print("Downloading tables...")
     tables = walkTable(urls, proxy, onProgress=print)
     if len(tables) == 0:

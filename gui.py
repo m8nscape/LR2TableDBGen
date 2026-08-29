@@ -21,6 +21,7 @@ class App:
         self.lr2dir = os.path.dirname(exe)
         self.busy = False
         self.msg_queue = queue.Queue()
+        self.table_list = []
         self.table_meta = {}
 
         self.ui_top = Tk()
@@ -41,7 +42,7 @@ class App:
         self.ui_btn_settings = None
 
         self.build_ui()
-        self.load_meta()
+        self.load_tables()
         self.refresh_table_list()
         self.ui_top.after(100, self.poll_queue)
 
@@ -49,9 +50,11 @@ class App:
     # UI construction
     # ---------------------------------------------------------------
 
-    def load_meta(self):
-        """Read table metadata from song.db (not config.json)."""
-        self.table_meta = gen.readTableMeta(self.song_db_path())
+    def load_tables(self):
+        """Read subscribed table list + metadata from song.db (not config.json)."""
+        db = self.song_db_path()
+        self.table_list = gen.readTableList(db)
+        self.table_meta = gen.readTableMeta(db)
 
     def build_ui(self):
         frame_table_info = Frame(self.ui_top)
@@ -123,7 +126,7 @@ class App:
                 elif kind == "done":
                     self.log(payload)
                     self.set_busy(False)
-                    self.load_meta()
+                    self.load_tables()
                     self.refresh_table_list()
                 elif kind == "error":
                     self.log(payload)
@@ -146,7 +149,7 @@ class App:
 
     def refresh_table_list(self):
         self.ui_table_list.delete(0, END)
-        for url in self.settings.tableList:
+        for url in self.table_list:
             meta = self.table_meta.get(url, {})
             name = meta.get("name", "")
             if name:
@@ -159,7 +162,7 @@ class App:
         sel = self.ui_table_list.curselection()
         if len(sel) == 0:
             return None
-        return self.settings.tableList[int(sel[0])]
+        return self.table_list[int(sel[0])]
 
     def update_selection(self, index):
         url = ""
@@ -167,8 +170,8 @@ class App:
         symbol = ""
         count = ""
         time = ""
-        if index in range(0, len(self.settings.tableList)):
-            url = self.settings.tableList[index]
+        if index in range(0, len(self.table_list)):
+            url = self.table_list[index]
             meta = self.table_meta.get(url, {})
             name = meta.get("name", "")
             symbol = meta.get("symbol", "")
@@ -204,10 +207,10 @@ class App:
         self.start_update([url])
 
     def on_update_all(self, evt):
-        if len(self.settings.tableList) == 0:
+        if len(self.table_list) == 0:
             messagebox.showwarning(title="Warning", message="Table list is empty")
             return
-        self.start_update(list(self.settings.tableList))
+        self.start_update(list(self.table_list))
 
     def start_update(self, urls):
         if self.busy:
@@ -246,13 +249,16 @@ class App:
                 self.msg_queue.put(("error", "No table downloaded successfully"))
                 return
             # merge cached tables (except the ones just downloaded) so a
-            # single-table update does not wipe others from song.db
-            cached = [t for t in gen.loadAllCache() if t["url"] not in [d["url"] for d in downloaded]]
+            # single-table update does not wipe others from song.db.
+            # Only still-subscribed tables are kept — deleted ones are dropped.
+            downloaded_urls = {d["url"] for d in downloaded}
+            subscribed = set(gen.readTableList(self.song_db_path()))
+            cached = [t for t in gen.loadAllCache()
+                      if t["url"] in subscribed and t["url"] not in downloaded_urls]
             tables = cached + downloaded
             count = gen.writeDatabase(tables, self.song_db_path(), self.bmstable_dir(),
                                       onProgress=self.log_from_thread)
             if count > 0:
-                self.save_settings()
                 self.msg_queue.put(("done", "Finished. Added %d table(s) to song.db\nAdd %s into your LR2 jukebox."
                                     % (count, self.bmstable_dir())))
             else:
@@ -288,11 +294,15 @@ class App:
             if len(url) == 0:
                 messagebox.showwarning(title="Warning", message="URL is empty")
                 return
-            if url in self.settings.tableList:
+            if url in self.table_list:
                 messagebox.showwarning(title="Warning", message="This table is already in the list")
                 return
-            self.settings.tableList.append(url)
-            self.save_settings()
+            if not os.path.exists(self.song_db_path()):
+                messagebox.showerror(title="Error",
+                                     message="song.db not found at %s\nRun LR2 and load songs first." % self.song_db_path())
+                return
+            gen.addTable(self.song_db_path(), url)
+            self.load_tables()
             self.refresh_table_list()
             t.destroy()
 
@@ -306,16 +316,16 @@ class App:
             messagebox.showwarning(title="Warning", message="Select a table first")
             return
         if messagebox.askyesno(title="Delete", message="Remove %s from the list?" % url):
-            self.settings.tableList.remove(url)
-            self.save_settings()
+            gen.removeTable(self.song_db_path(), url)
+            self.load_tables()
             self.refresh_table_list()
 
     def on_clear(self, evt):
-        if len(self.settings.tableList) == 0:
+        if len(self.table_list) == 0:
             return
         if messagebox.askyesno(title="Clear", message="Remove ALL tables from the list?"):
-            self.settings.tableList = []
-            self.save_settings()
+            gen.clearTables(self.song_db_path())
+            self.load_tables()
             self.refresh_table_list()
 
     def on_settings(self, evt):
@@ -398,6 +408,17 @@ def main():
     if len(s.lr2path) == 0:
         s.lr2path = os.path.dirname(exe)
         s.save()
+
+    # migrate legacy tableList from old config.json into song.db once
+    db_path = os.path.normpath(songdb.songdb_path)
+    if len(s.tableList) > 0:
+        if os.path.exists(db_path):
+            gen.migrateLegacyTableList(db_path, s.tableList)
+            s.tableList = []
+            s.save()
+        else:
+            # db not ready yet; keep legacy list in memory so App can show it
+            pass
 
     app = App(exe, s)
     app.run()

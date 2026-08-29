@@ -6,6 +6,8 @@ class Settings:
     proxyHttp = ""
     proxyHttps = ""
     lr2path = ""
+    # Legacy field: read from old config.json only (tableList now lives in song.db).
+    # save() intentionally does NOT write it back.
     tableList = []
 
     def load(self):
@@ -26,5 +28,4 @@ class Settings:
             j["proxyHttp"] = self.proxyHttp
             j["proxyHttps"] = self.proxyHttps
             j["lr2path"] = self.lr2path
-            j["tableList"] = self.tableList
             f.write(json.dumps(j, ensure_ascii=False, indent=2))

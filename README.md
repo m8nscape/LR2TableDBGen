@@ -13,11 +13,13 @@ Generate LR2 (Lunatic Rave 2) table folders from bmstable websites.
 6. Inside LR2 Jukebox, **DELETE** AND ADD *LR2files\CustomFolder\BMSTABLE* folder
 7. Profit
 
-Settings (HTTP/HTTPS proxy) are stored in `config.json`.
+The subscribed table list and each table's metadata (name/symbol/count/update
+time) live in `song.db` (`lr2tabledbgen_tables` table), so they follow the game
+data around. `config.json` only stores tool-level settings (proxy, LR2 path).
 
 ## CLI Usage
 
-`python lr2tabledbgen.py` — same job without the GUI; reads settings from `config.json`.
+`python lr2tabledbgen.py` — same job without the GUI; reads settings from `config.json` and the subscribed table list from `song.db`.
 
 1. Modify variables (PROXY, TABLE_LIST, LR2PATH) in lr2tabledbgen.py — or fill `config.json` via the GUI
 2. Run script

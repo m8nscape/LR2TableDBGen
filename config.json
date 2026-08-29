@@ -1,9 +1,5 @@
 {
   "proxyHttp": "",
   "proxyHttps": "",
-  "lr2path": "D:/bms/LR2HD",
-  "tableList": [
-    "http://zris.work/bmstable/overjoy/header.json"
-  ],
-  "tableMeta": {}
+  "lr2path": "D:/bms/LR2HD"
 }
