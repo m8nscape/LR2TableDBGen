@@ -1,1 +1,7 @@
-{"proxyHttp": "", "proxyHttps": ""}
+{
+  "proxyHttp": "",
+  "proxyHttps": "",
+  "lr2path": "D:/bms/LR2HD",
+  "tableList": [],
+  "tableMeta": {}
+}

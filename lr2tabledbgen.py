@@ -7,7 +7,7 @@ import hashlib
 import shutil
 import traceback
 
-# Uncomment and fill your own proxy url if you need 
+# Defaults. GUI overrides these via Settings (config.json)
 PROXY = {
     'http': 'http://127.0.0.1:10820',
     'https': 'http://127.0.0.1:10820'
@@ -22,14 +22,56 @@ TABLE_LIST = [
 # LR2 Path. The script will modify song.db inside this installation
 LR2PATH = "E:\\LR2HD_K"
 
+# Local cache dir for downloaded table data
+CACHE_DIR = "tablecache"
+
 ####################################################
 
-def httpRequest(url: str):
+def cachePath(url: str):
+    return os.path.join(CACHE_DIR, hashlib.md5(url.encode()).hexdigest() + ".json")
+
+def saveTableCache(table: dict):
+    """Persist a downloaded table so single-table updates don't lose others."""
+    if len(table) == 0:
+        return
+    if not os.path.exists(CACHE_DIR):
+        os.makedirs(CACHE_DIR)
+    with open(cachePath(table["url"]), mode='w', encoding="utf-8") as f:
+        json.dump(table, f, ensure_ascii=False)
+
+def loadTableCache(url: str) -> dict:
+    try:
+        with open(cachePath(url), encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+def loadAllCache() -> list:
+    tables = []
+    if not os.path.exists(CACHE_DIR):
+        return tables
+    for fn in os.listdir(CACHE_DIR):
+        if fn.endswith(".json"):
+            try:
+                with open(os.path.join(CACHE_DIR, fn), encoding="utf-8") as f:
+                    t = json.load(f)
+                    if len(t) > 0:
+                        tables.append(t)
+            except Exception:
+                pass
+    return tables
+
+def countEntries(table: dict) -> int:
+    return sum(len(v) for v in table.get("bms", {}).values())
+
+def httpRequest(url: str, proxy: dict = None):
+    if proxy is None:
+        proxy = PROXY
     req = urllib.request.Request(url)
     req.method = "GET"
     req.add_header("User-Agent", "Mozilla/5.0")
-    if len(PROXY) > 0:
-        proxy_handler = urllib.request.ProxyHandler(PROXY)
+    if len(proxy) > 0:
+        proxy_handler = urllib.request.ProxyHandler(proxy)
         opener = urllib.request.build_opener(proxy_handler)
         resp = opener.open(req, timeout=10)
     else:
@@ -60,7 +102,7 @@ def normalizeUrl(url: str, descUrl: str):
         url = descUrl[0:descUrl.rfind('/') + 1] + url
     return url
     
-def getTable(descUrl: str):
+def getTable(descUrl: str, proxy: dict = None, onProgress=None):
     table = {}
     try:
         # get header.json
@@ -68,26 +110,26 @@ def getTable(descUrl: str):
             headerUrl = descUrl
         else:
             # access web
-            print(f"Downloading {descUrl}")
-            descHttpResp = httpRequest(descUrl)
+            if onProgress: onProgress(f"Downloading {descUrl}")
+            descHttpResp = httpRequest(descUrl, proxy)
             if len(descHttpResp) == 0:
-                print(f"{descUrl}: access website error")
+                if onProgress: onProgress(f"{descUrl}: access website error")
                 return {}
             reHeader = re.compile('<meta +name="bmstable" +content="(.+?)"')
             headers = reHeader.findall(descHttpResp)
             if len(headers) == 0:
-                print(f"{descUrl}: not a bmstable")
+                if onProgress: onProgress(f"{descUrl}: not a bmstable")
                 return {}
             headerUrl = normalizeUrl(str(headers[-1]), descUrl)
-        print(f"Downloading Header {headerUrl}")
-        headerHttpResp = httpRequest(headerUrl)
+        if onProgress: onProgress(f"Downloading Header {headerUrl}")
+        headerHttpResp = httpRequest(headerUrl, proxy)
         if len(headerHttpResp) == 0:
-            print(f"{descUrl}: download header error")
+            if onProgress: onProgress(f"{descUrl}: download header error")
             return {}
         # handle header.json
         header = json.loads(headerHttpResp)
         if len(header["data_url"]) == 0:
-            print(f"{descUrl}: header does not contain data_url")
+            if onProgress: onProgress(f"{descUrl}: header does not contain data_url")
             return {}
         hash = hashlib.md5(descUrl.encode()).hexdigest()[0:8]
         table["url"] = descUrl
@@ -103,10 +145,10 @@ def getTable(descUrl: str):
                 table["bms"][level] = []
         # get data.json
         dataUrl = normalizeUrl(header["data_url"], descUrl)
-        print(f"Downloading Data {dataUrl}")
-        dataHttpResp = httpRequest(dataUrl)
+        if onProgress: onProgress(f"Downloading Data {dataUrl}")
+        dataHttpResp = httpRequest(dataUrl, proxy)
         if len(dataHttpResp) == 0:
-            print(f"{descUrl}: download data error")
+            if onProgress: onProgress(f"{descUrl}: download data error")
             return {}
         #handle data.json
         data = json.loads(dataHttpResp)
@@ -124,39 +166,33 @@ def getTable(descUrl: str):
                     table["bms"][level] = []
                 table["bms"][level].append(md5)
                 count += 1
-        print(f"{descUrl}: {table['name']} | {len(table['level'])} dirs, {count} entries")
+        if onProgress: onProgress(f"{descUrl}: {table['name']} | {len(table['level'])} dirs, {count} entries")
     except Exception as ex:
         table = {}
-        print(f"{descUrl}: download failed")
+        if onProgress: onProgress(f"{descUrl}: download failed")
         traceback.print_exc()
 
     return table
 
-def walkTable():
+def walkTable(urls: list = None, proxy: dict = None, onProgress=None):
+    if urls is None:
+        urls = TABLE_LIST
     tables = []
-    for url in TABLE_LIST:
-        table = getTable(url)
+    for url in urls:
+        table = getTable(url, proxy, onProgress)
         if len(table) > 0:
             tables.append(table)
     return tables
 
-if __name__ == "__main__":
-    databasePath = os.path.join(LR2PATH, "LR2files", "Database", "song.db")
-    if not os.path.exists(databasePath):
-        print(f"{LR2PATH}: song.db not found. Run LR2 and load songs first")
-        os.system("pause")
-        exit(1)
-    print("Downloading tables...")
-    tables = walkTable()
+def writeDatabase(tables: list, databasePath: str, dirRoot: str, onProgress=None):
+    """Write tables into song.db and generate BMSTABLE folders under dirRoot.
+    Returns number of tables written, or 0 on failure."""
     if len(tables) == 0:
-        print(f"No valid table downloaded. Exiting")
-        os.system("pause")
-        exit(1)
-    print("Writing database...")
+        return 0
+    if onProgress: onProgress("Writing database...")
     db = sqlite3.connect(databasePath)
     db.execute("DROP TABLE IF EXISTS lr2tabledbgen_entries")
     db.execute("CREATE TABLE lr2tabledbgen_entries(md5 TEXT, tablehash TEXT)")
-    dirRoot = os.path.join(LR2PATH, "LR2files", "CustomFolder", "BMSTABLE")
     if os.path.exists(dirRoot):
         shutil.rmtree(dirRoot)
     os.makedirs(dirRoot)
@@ -197,5 +233,33 @@ if __name__ == "__main__":
             db.commit()
     db.commit()
     db.close()
-    print(f"Done.\nAdd {dirRoot} into your LR2 jukebox.")
+    if onProgress: onProgress(f"Done. Added {index} table(s).")
+    return index
+
+if __name__ == "__main__":
+    from settings import Settings
+    s = Settings()
+    s.load()
+
+    proxy = {}
+    if len(s.proxyHttp) > 0 or len(s.proxyHttps) > 0:
+        proxy['http'] = s.proxyHttp
+        proxy['https'] = s.proxyHttps
+    urls = s.tableList if len(s.tableList) > 0 else TABLE_LIST
+    lr2path = s.lr2path if len(s.lr2path) > 0 else LR2PATH
+
+    databasePath = os.path.join(lr2path, "LR2files", "Database", "song.db")
+    if not os.path.exists(databasePath):
+        print(f"{lr2path}: song.db not found. Run LR2 and load songs first")
+        os.system("pause")
+        exit(1)
+    print("Downloading tables...")
+    tables = walkTable(urls, proxy, onProgress=print)
+    if len(tables) == 0:
+        print(f"No valid table downloaded. Exiting")
+        os.system("pause")
+        exit(1)
+    dirRoot = os.path.join(lr2path, "LR2files", "CustomFolder", "BMSTABLE")
+    writeDatabase(tables, databasePath, dirRoot, onProgress=print)
+    print(f"\nAdd {dirRoot} into your LR2 jukebox.")
     os.system("pause")

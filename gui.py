@@ -1,121 +1,371 @@
 from tkinter import *
 from tkinter import messagebox
 from tkinter import filedialog
-import songdb
-import lr2config
-from settings import Settings
-import parse
+from tkinter import scrolledtext
+import threading
+import queue
+import datetime
 import os
 import sys
 import traceback
 
-table_list = [
-    "aaaa",
-    "bbbb"
-]
+import songdb
+import lr2config
+import lr2tabledbgen as gen
+from settings import Settings
+import parse
 
-ui_top = None
-ui_label_table_name = None
-ui_label_table_url = None
-ui_label_table_symbol = None
-ui_label_table_count = None
-ui_label_table_time = None
-ui_table_list = None
+class App:
+    def __init__(self, exe: str, settings: Settings):
+        self.settings = settings
+        self.exe = exe
+        self.lr2dir = os.path.dirname(exe)
+        self.busy = False
+        self.msg_queue = queue.Queue()
 
-def update_ui_table_list():
-    global table_list
-    global ui_table_list
-    for table in table_list:
-        ui_table_list.insert(65535, table)
+        self.ui_top = Tk()
+        self.ui_top.title("LR2TableDBGen")
+        self.ui_top.minsize(480, 480)
+        self.ui_label_table_name = None
+        self.ui_label_table_url = None
+        self.ui_label_table_symbol = None
+        self.ui_label_table_count = None
+        self.ui_label_table_time = None
+        self.ui_table_list = None
+        self.ui_log = None
+        self.ui_btn_update_sel = None
+        self.ui_btn_update_all = None
+        self.ui_btn_add = None
+        self.ui_btn_del = None
+        self.ui_btn_clear = None
+        self.ui_btn_settings = None
 
-def update_ui_selection(index):
-    global ui_label_table_name
-    global ui_label_table_url
-    global ui_label_table_symbol
-    global ui_label_table_count
-    global ui_label_table_time
-    name = ""
-    url = ""
-    symbol = ""
-    count = ""
-    time = ""
-    if index in range(0, len(table_list)):
-        name = str(index)
-    ui_label_table_name.configure(text="Table: %s" % name, anchor='w', justify='left')
-    ui_label_table_url.configure(text="Url: %s" % url)
-    ui_label_table_symbol.configure(text="Symbol: %s" % symbol)
-    ui_label_table_count.configure(text="Count: %s" % count)
-    ui_label_table_time.configure(text="Last update time: %s" % time)
+        self.build_ui()
+        self.refresh_table_list()
+        self.ui_top.after(100, self.poll_queue)
 
+    # ---------------------------------------------------------------
+    # UI construction
+    # ---------------------------------------------------------------
 
-def onTableListSelect(evt):
-    w = evt.widget
-    index = int(w.curselection()[0])
-    update_ui_selection(index)
+    def build_ui(self):
+        frame_table_info = Frame(self.ui_top)
+        self.ui_label_table_name = Label(frame_table_info, anchor='w', justify='left')
+        self.ui_label_table_url = Label(frame_table_info, anchor='w', justify='left')
+        self.ui_label_table_symbol = Label(frame_table_info, anchor='w', justify='left')
+        self.ui_label_table_count = Label(frame_table_info, anchor='w', justify='left')
+        self.ui_label_table_time = Label(frame_table_info, anchor='w', justify='left')
+        self.ui_label_table_name.pack(fill=X)
+        self.ui_label_table_url.pack(fill=X)
+        self.ui_label_table_symbol.pack(fill=X)
+        self.ui_label_table_count.pack(fill=X)
+        self.ui_label_table_time.pack(fill=X)
 
+        frame_bottom = Frame(self.ui_top)
+        self.ui_table_list = Listbox(frame_bottom, width=30)
+        frame_op = Frame(frame_bottom)
+        self.ui_btn_update_sel = Button(frame_op, width=16, text="Update")
+        self.ui_btn_update_all = Button(frame_op, width=16, text="Update All")
+        self.ui_btn_settings = Button(frame_op, width=16, text="Settings")
+        self.ui_btn_add = Button(frame_op, width=16, text="Add")
+        self.ui_btn_del = Button(frame_op, width=16, text="Delete")
+        self.ui_btn_clear = Button(frame_op, width=16, text="Clear")
+        self.ui_btn_update_sel.pack(pady=2)
+        self.ui_btn_update_all.pack(pady=2)
+        self.ui_btn_settings.pack(pady=2)
+        self.ui_btn_add.pack(pady=2)
+        self.ui_btn_del.pack(pady=2)
+        self.ui_btn_clear.pack(pady=2)
+        self.ui_table_list.pack(side=LEFT, fill=BOTH, expand=1)
+        Label(frame_bottom, width=1).pack(side=LEFT)
+        frame_op.pack(side=LEFT, fill=NONE)
 
-def onUpdate(evt):
-    pass
-    
+        frame_log = Frame(self.ui_top)
+        self.ui_log = scrolledtext.ScrolledText(frame_log, height=8, state='disabled')
+        self.ui_log.pack(fill=BOTH, expand=1)
 
-def onUpdateAll(evt):
-    global ui_table_list
-    pass
-    
+        Label(self.ui_top).pack()
+        frame_table_info.pack(fill=X, padx=20)
+        Label(self.ui_top).pack()
+        frame_bottom.pack(fill=BOTH, padx=20)
+        Label(self.ui_top).pack()
+        frame_log.pack(fill=BOTH, padx=20, pady=(0, 12), expand=1)
 
-def onSettings(evt):
-    t = Toplevel(ui_top)
-    t.wm_title("Settings")
-    uif_settings = Frame(t)
-    ui_input_proxyHttp = Entry(uif_settings)
-    ui_input_proxyHttps = Entry(uif_settings)
-    ui_btn_save = Button(uif_settings, text="Save", width=16)
-    Label(uif_settings, text="Proxy").grid(row=0)
-    Label(uif_settings, text="HTTP").grid(row=1, column=0)
-    ui_input_proxyHttp.grid(row=1, column=1, columnspan=2)
-    Label(uif_settings, text="HTTPS").grid(row=2, column=0)
-    ui_input_proxyHttps.grid(row=2, column=1, columnspan=2)
-    Label(uif_settings).grid(row=3)
-    ui_btn_save.grid(row=4, column=1)
-    uif_settings.pack(padx=20, pady=20)
+        self.ui_table_list.bind("<<ListboxSelect>>", self.on_table_list_select)
+        self.ui_btn_update_sel.bind("<ButtonPress>", self.on_update)
+        self.ui_btn_update_all.bind("<ButtonPress>", self.on_update_all)
+        self.ui_btn_settings.bind("<ButtonPress>", self.on_settings)
+        self.ui_btn_add.bind("<ButtonPress>", self.on_add)
+        self.ui_btn_del.bind("<ButtonPress>", self.on_delete)
+        self.ui_btn_clear.bind("<ButtonPress>", self.on_clear)
 
-    # read settings
-    try:
-        s = Settings()
-        s.load()
-        ui_input_proxyHttp.configure(textvariable=s.proxyHttp)
-        ui_input_proxyHttps.configure(textvariable=s.proxyHttps)
-    except:
-        pass
+    def log(self, msg: str):
+        self.ui_log.configure(state='normal')
+        self.ui_log.insert(END, msg + "\n")
+        self.ui_log.see(END)
+        self.ui_log.configure(state='disabled')
 
-    def onSave(evt):
-        proxyHttp = str(ui_input_proxyHttp.get())
-        proxyHttps = str(ui_input_proxyHttps.get())
-        if (len(proxyHttp) > 0 and proxyHttp[0:4].casefold() != "http" or 
-            len(proxyHttps) > 0 and proxyHttps[0:4].casefold() != "http"):
-            messagebox.showwarning(title="Warning", message='It seems like your proxy do not match HTTP/HTTPS proxy URL scheme.\nYour settings may not work.')
+    def log_from_thread(self, msg: str):
+        # called from worker threads; safe via queue
+        self.msg_queue.put(("log", msg))
+
+    def poll_queue(self):
         try:
-            s = Settings()
-            s.proxyHttp = proxyHttp
-            s.proxyHttps = proxyHttps
-            s.save()
-        except:
-            messagebox.showerror(title="Error", message='Save failed')
-        t.destroy()
-    ui_btn_save.bind("<ButtonPress>", onSave)
-    
+            while True:
+                kind, payload = self.msg_queue.get_nowait()
+                if kind == "log":
+                    self.log(payload)
+                elif kind == "done":
+                    self.log(payload)
+                    self.set_busy(False)
+                    self.refresh_table_list()
+                elif kind == "error":
+                    self.log(payload)
+                    self.set_busy(False)
+                    messagebox.showerror(title="Error", message=payload)
+        except queue.Empty:
+            pass
+        self.ui_top.after(100, self.poll_queue)
 
-def onAdd(evt):
-    pass
-    
+    def set_busy(self, busy: bool):
+        self.busy = busy
+        state = 'disabled' if busy else 'normal'
+        for b in (self.ui_btn_update_sel, self.ui_btn_update_all, self.ui_btn_add,
+                  self.ui_btn_del, self.ui_btn_clear, self.ui_btn_settings):
+            b.configure(state=state)
 
-def onDelete(evt):
-    pass
-    
+    # ---------------------------------------------------------------
+    # Table list handling
+    # ---------------------------------------------------------------
 
-def onClear(evt):
-    pass
-    
+    def refresh_table_list(self):
+        self.ui_table_list.delete(0, END)
+        for url in self.settings.tableList:
+            meta = self.settings.tableMeta.get(url, {})
+            name = meta.get("name", "")
+            if name:
+                self.ui_table_list.insert(END, "%s  |  %s" % (name, url))
+            else:
+                self.ui_table_list.insert(END, url)
+        self.update_selection(-1)
+
+    def get_selected_url(self):
+        sel = self.ui_table_list.curselection()
+        if len(sel) == 0:
+            return None
+        return self.settings.tableList[int(sel[0])]
+
+    def update_selection(self, index):
+        url = ""
+        name = ""
+        symbol = ""
+        count = ""
+        time = ""
+        if index in range(0, len(self.settings.tableList)):
+            url = self.settings.tableList[index]
+            meta = self.settings.tableMeta.get(url, {})
+            name = meta.get("name", "")
+            symbol = meta.get("symbol", "")
+            count = meta.get("count", "")
+            time = meta.get("time", "")
+        self.ui_label_table_name.configure(text="Table: %s" % name, anchor='w', justify='left')
+        self.ui_label_table_url.configure(text="Url: %s" % url)
+        self.ui_label_table_symbol.configure(text="Symbol: %s" % symbol)
+        self.ui_label_table_count.configure(text="Count: %s" % count)
+        self.ui_label_table_time.configure(text="Last update time: %s" % time)
+
+    def on_table_list_select(self, evt):
+        w = evt.widget
+        index = int(w.curselection()[0])
+        self.update_selection(index)
+
+    def save_settings(self):
+        try:
+            self.settings.save()
+        except Exception as e:
+            self.log("Save config failed: %s" % e)
+            traceback.print_exc()
+
+    # ---------------------------------------------------------------
+    # Actions
+    # ---------------------------------------------------------------
+
+    def on_update(self, evt):
+        url = self.get_selected_url()
+        if url is None:
+            messagebox.showwarning(title="Warning", message="Select a table first")
+            return
+        self.start_update([url])
+
+    def on_update_all(self, evt):
+        if len(self.settings.tableList) == 0:
+            messagebox.showwarning(title="Warning", message="Table list is empty")
+            return
+        self.start_update(list(self.settings.tableList))
+
+    def start_update(self, urls):
+        if self.busy:
+            return
+        if not os.path.exists(self.song_db_path()):
+            messagebox.showerror(title="Error",
+                                 message="song.db not found at %s\nRun LR2 and load songs first." % self.song_db_path())
+            return
+        self.set_busy(True)
+        self.log("=" * 50)
+        self.log("Updating %d table(s)..." % len(urls))
+        worker = threading.Thread(target=self.update_worker, args=(urls,), daemon=True)
+        worker.start()
+
+    def song_db_path(self):
+        return os.path.normpath(songdb.songdb_path)
+
+    def bmstable_dir(self):
+        return os.path.join(self.lr2dir, "LR2files", "CustomFolder", "BMSTABLE")
+
+    def update_worker(self, urls):
+        try:
+            proxy = self.build_proxy()
+            downloaded = []
+            failed = []
+            for url in urls:
+                table = gen.getTable(url, proxy, onProgress=self.log_from_thread)
+                if len(table) > 0:
+                    gen.saveTableCache(table)
+                    downloaded.append(table)
+                    self.update_meta(table)
+                else:
+                    failed.append(url)
+            if len(failed) > 0:
+                self.msg_queue.put(("log", "Failed: %s" % ", ".join(failed)))
+            if len(downloaded) == 0:
+                self.msg_queue.put(("error", "No table downloaded successfully"))
+                return
+            # merge cached tables (except the ones just downloaded) so a
+            # single-table update does not wipe others from song.db
+            cached = [t for t in gen.loadAllCache() if t["url"] not in [d["url"] for d in downloaded]]
+            tables = cached + downloaded
+            count = gen.writeDatabase(tables, self.song_db_path(), self.bmstable_dir(),
+                                      onProgress=self.log_from_thread)
+            if count > 0:
+                self.save_settings()
+                self.msg_queue.put(("done", "Finished. Added %d table(s) to song.db\nAdd %s into your LR2 jukebox."
+                                    % (count, self.bmstable_dir())))
+            else:
+                self.msg_queue.put(("error", "writeDatabase returned 0 tables"))
+        except Exception as e:
+            self.log_from_thread("Worker error: %s" % e)
+            traceback.print_exc()
+            self.msg_queue.put(("error", "Update failed: %s" % e))
+
+    def build_proxy(self):
+        proxy = {}
+        if len(self.settings.proxyHttp) > 0:
+            proxy['http'] = self.settings.proxyHttp
+        if len(self.settings.proxyHttps) > 0:
+            proxy['https'] = self.settings.proxyHttps
+        return proxy
+
+    def update_meta(self, table):
+        url = table["url"]
+        self.settings.tableMeta[url] = {
+            "name": table["name"],
+            "symbol": table["symbol"],
+            "count": gen.countEntries(table),
+            "time": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        }
+
+    def on_add(self, evt):
+        t = Toplevel(self.ui_top)
+        t.wm_title("Add Table")
+        uif = Frame(t)
+        Label(uif, text="URL").grid(row=0, column=0, sticky='w')
+        ui_input_url = Entry(uif, width=48)
+        ui_input_url.grid(row=0, column=1, padx=4)
+        Label(uif, text="Example: https://stellabms.xyz/st/table_rec.html",
+              fg='gray').grid(row=1, column=0, columnspan=2, sticky='w')
+        ui_btn_ok = Button(uif, text="Add", width=12)
+        ui_btn_ok.grid(row=2, column=1, sticky='e', pady=6)
+        uif.pack(padx=16, pady=12)
+
+        def on_ok(evt):
+            url = str(ui_input_url.get()).strip()
+            if len(url) == 0:
+                messagebox.showwarning(title="Warning", message="URL is empty")
+                return
+            if url in self.settings.tableList:
+                messagebox.showwarning(title="Warning", message="This table is already in the list")
+                return
+            self.settings.tableList.append(url)
+            self.save_settings()
+            self.refresh_table_list()
+            t.destroy()
+
+        ui_btn_ok.bind("<ButtonPress>", on_ok)
+        ui_input_url.bind("<Return>", on_ok)
+        ui_input_url.focus_set()
+
+    def on_delete(self, evt):
+        url = self.get_selected_url()
+        if url is None:
+            messagebox.showwarning(title="Warning", message="Select a table first")
+            return
+        if messagebox.askyesno(title="Delete", message="Remove %s from the list?" % url):
+            self.settings.tableList.remove(url)
+            self.settings.tableMeta.pop(url, None)
+            self.save_settings()
+            self.refresh_table_list()
+
+    def on_clear(self, evt):
+        if len(self.settings.tableList) == 0:
+            return
+        if messagebox.askyesno(title="Clear", message="Remove ALL tables from the list?"):
+            self.settings.tableList = []
+            self.settings.tableMeta = {}
+            self.save_settings()
+            self.refresh_table_list()
+
+    def on_settings(self, evt):
+        t = Toplevel(self.ui_top)
+        t.wm_title("Settings")
+        uif_settings = Frame(t)
+        ui_input_proxyHttp = Entry(uif_settings)
+        ui_input_proxyHttps = Entry(uif_settings)
+        ui_btn_save = Button(uif_settings, text="Save", width=16)
+        Label(uif_settings, text="Proxy").grid(row=0)
+        Label(uif_settings, text="HTTP").grid(row=1, column=0)
+        ui_input_proxyHttp.grid(row=1, column=1, columnspan=2)
+        Label(uif_settings, text="HTTPS").grid(row=2, column=0)
+        ui_input_proxyHttps.grid(row=2, column=1, columnspan=2)
+        Label(uif_settings, text="LR2 path").grid(row=3, column=0)
+        Label(uif_settings, text=self.lr2dir, fg='gray').grid(row=3, column=1, columnspan=2, sticky='w')
+        Label(uif_settings).grid(row=4)
+        ui_btn_save.grid(row=5, column=1)
+        uif_settings.pack(padx=20, pady=20)
+
+        ui_input_proxyHttp.insert(0, self.settings.proxyHttp)
+        ui_input_proxyHttps.insert(0, self.settings.proxyHttps)
+
+        def on_save(evt):
+            proxyHttp = str(ui_input_proxyHttp.get()).strip()
+            proxyHttps = str(ui_input_proxyHttps.get()).strip()
+            if (len(proxyHttp) > 0 and proxyHttp[0:4].casefold() != "http" or
+                len(proxyHttps) > 0 and proxyHttps[0:4].casefold() != "http"):
+                messagebox.showwarning(title="Warning",
+                                       message='It seems like your proxy do not match HTTP/HTTPS proxy URL scheme.\nYour settings may not work.')
+            self.settings.proxyHttp = proxyHttp
+            self.settings.proxyHttps = proxyHttps
+            try:
+                self.save_settings()
+            except Exception:
+                messagebox.showerror(title="Error", message='Save failed')
+                return
+            t.destroy()
+
+        ui_btn_save.bind("<ButtonPress>", on_save)
+
+    def run(self):
+        self.ui_top.mainloop()
+
 
 def main():
     exe = ""
@@ -123,109 +373,38 @@ def main():
         exe = str(filedialog.askopenfilename(title="Select LR2.exe or its variants", defaultextension='.exe'))
     else:
         exe = sys.argv[1]
-        
+
     exe_cfg = ""
     exe_db = ""
     try:
         with open(exe, mode='rb') as f:
             b = f.read()
             lr2dir = os.path.dirname(exe)
-            exe_cfg = lr2dir + "/" + str(b[0xa9a40:0x1a], encoding="shiftjis")
-            exe_db = lr2dir + "/" + str(b[0xa94b0:0x19], encoding="shiftjis")
-            print(exe_cfg)
-            print(exe_db)
+            # NOTE: read the fixed-length strings stored inside the exe.
+            # The original code wrote b[0xa9a40:0x1a] which is an empty slice
+            # (0x1a < 0xa9a40) and silently broke path resolution.
+            exe_cfg = lr2dir + "/" + str(b[0xa9a40:0xa9a40 + 0x1a], encoding="shiftjis")
+            exe_db = lr2dir + "/" + str(b[0xa94b0:0xa94b0 + 0x19], encoding="shiftjis")
     except Exception as e:
         print(e)
         traceback.print_exc()
-        pass
+
     if not os.path.exists(exe_cfg) or not os.path.exists(exe_db):
         messagebox.showerror(title="Error", message='Could not get mandatory paths from this executable')
-        exit(1)
-    
+        sys.exit(1)
+
     lr2config.lr2config_path = os.path.normpath(exe_cfg)
     songdb.songdb_path = os.path.normpath(exe_db)
-    
-    # TODO clear old entries
-    # TODO load tables
 
-    global ui_top
-    ui_top = Tk()
-    ui_top.minsize(400, 340)
-    ui_top.maxsize(0, 340)
+    s = Settings()
+    s.load()
+    if len(s.lr2path) == 0:
+        s.lr2path = os.path.dirname(exe)
+        s.save()
 
-    # ==================================
-    #  Table: 
-    #  Url: 
-    #  Symbol: 
-    #  Count: 
-    #  Last update time: 
-    #  -----------------  [ Update Sel ]
-    #  |               |  [ Update All ]
-    #  |               |  [ Settings ]
-    #  |               |  [ Add ]
-    #  |               |  [ Del ]
-    #  -----------------  [ Clear ]
-    # ==================================
+    app = App(exe, s)
+    app.run()
 
-    global ui_label_table_name
-    global ui_label_table_url
-    global ui_label_table_symbol
-    global ui_label_table_count
-    global ui_label_table_time
-    global ui_table_list
-
-    frame_table_info = Frame(ui_top)
-    ui_label_table_name = Label(frame_table_info, anchor='w', justify='left')
-    ui_label_table_url = Label(frame_table_info, anchor='w', justify='left')
-    ui_label_table_symbol = Label(frame_table_info, anchor='w', justify='left')
-    ui_label_table_count = Label(frame_table_info, anchor='w', justify='left')
-    ui_label_table_time = Label(frame_table_info, anchor='w', justify='left')
-    ui_label_table_name.pack(fill=X)
-    ui_label_table_url.pack(fill=X)
-    ui_label_table_symbol.pack(fill=X)
-    ui_label_table_count.pack(fill=X)
-    ui_label_table_time.pack(fill=X)
-
-    frame_bottom = Frame(ui_top)
-    ui_table_list = Listbox(frame_bottom, width=30)
-    frame_op = Frame(frame_bottom)
-    ui_btn_update_sel = Button(frame_op, width=16, text="Update")
-    ui_btn_update_all = Button(frame_op, width=16, text="Update All")
-    ui_btn_settings = Button(frame_op, width=16, text="Settings")
-    ui_btn_add = Button(frame_op, width=16, text="Add")
-    ui_btn_del = Button(frame_op, width=16, text="Delete")
-    ui_btn_clear = Button(frame_op, width=16, text="Clear")
-    ui_btn_update_sel.pack(pady=2)
-    ui_btn_update_all.pack(pady=2)
-    ui_btn_settings.pack(pady=2)
-    ui_btn_add.pack(pady=2)
-    ui_btn_del.pack(pady=2)
-    ui_btn_clear.pack(pady=2)
-    ui_table_list.pack(side=LEFT, fill=BOTH, expand=1)
-    Label(frame_bottom, width=1).pack(side=LEFT)
-    frame_op.pack(side=LEFT, fill=NONE)
-
-    Label(ui_top).pack()
-    frame_table_info.pack(fill=X, padx=20)
-    Label(ui_top).pack()
-    frame_bottom.pack(fill=BOTH, padx=20)
-    Label(ui_top).pack()
-    
-
-    # initialize data
-    update_ui_table_list()
-    update_ui_selection(-1)
-
-    # https://www.tcl.tk/man/tcl8.5/TkCmd/event.htm#M41
-    ui_table_list.bind("<<ListboxSelect>>", onTableListSelect)
-    ui_btn_update_sel.bind("<ButtonPress>", onUpdate)
-    ui_btn_update_all.bind("<ButtonPress>", onUpdateAll)
-    ui_btn_settings.bind("<ButtonPress>", onSettings)
-    ui_btn_add.bind("<ButtonPress>", onAdd)
-    ui_btn_del.bind("<ButtonPress>", onDelete)
-    ui_btn_clear.bind("<ButtonPress>", onClear)
-
-    ui_top.mainloop()
 
 if __name__ == "__main__":
     main()
