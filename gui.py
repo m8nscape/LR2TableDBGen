@@ -100,12 +100,14 @@ class App:
         frame_log.pack(fill=BOTH, padx=20, pady=(0, 12), expand=1)
 
         self.ui_table_list.bind("<<ListboxSelect>>", self.on_table_list_select)
-        self.ui_btn_update_sel.bind("<ButtonPress>", self.on_update)
-        self.ui_btn_update_all.bind("<ButtonPress>", self.on_update_all)
-        self.ui_btn_settings.bind("<ButtonPress>", self.on_settings)
-        self.ui_btn_add.bind("<ButtonPress>", self.on_add)
-        self.ui_btn_del.bind("<ButtonPress>", self.on_delete)
-        self.ui_btn_clear.bind("<ButtonPress>", self.on_clear)
+        # use command= so handlers fire on a complete click (press+release),
+        # not on the initial button press
+        self.ui_btn_update_sel.configure(command=self.on_update)
+        self.ui_btn_update_all.configure(command=self.on_update_all)
+        self.ui_btn_settings.configure(command=self.on_settings)
+        self.ui_btn_add.configure(command=self.on_add)
+        self.ui_btn_del.configure(command=self.on_delete)
+        self.ui_btn_clear.configure(command=self.on_clear)
 
     def log(self, msg: str):
         self.ui_log.configure(state='normal')
@@ -199,14 +201,14 @@ class App:
     # Actions
     # ---------------------------------------------------------------
 
-    def on_update(self, evt):
+    def on_update(self, evt=None):
         url = self.get_selected_url()
         if url is None:
             messagebox.showwarning(title="Warning", message="Select a table first")
             return
         self.start_update([url])
 
-    def on_update_all(self, evt):
+    def on_update_all(self, evt=None):
         if len(self.table_list) == 0:
             messagebox.showwarning(title="Warning", message="Table list is empty")
             return
@@ -276,7 +278,7 @@ class App:
             proxy['https'] = self.settings.proxyHttps
         return proxy
 
-    def on_add(self, evt):
+    def on_add(self, evt=None):
         t = Toplevel(self.ui_top)
         t.wm_title("Add Table")
         uif = Frame(t)
@@ -289,7 +291,7 @@ class App:
         ui_btn_ok.grid(row=2, column=1, sticky='e', pady=6)
         uif.pack(padx=16, pady=12)
 
-        def on_ok(evt):
+        def on_ok(evt=None):
             url = str(ui_input_url.get()).strip()
             if len(url) == 0:
                 messagebox.showwarning(title="Warning", message="URL is empty")
@@ -306,11 +308,11 @@ class App:
             self.refresh_table_list()
             t.destroy()
 
-        ui_btn_ok.bind("<ButtonPress>", on_ok)
+        ui_btn_ok.configure(command=on_ok)
         ui_input_url.bind("<Return>", on_ok)
         ui_input_url.focus_set()
 
-    def on_delete(self, evt):
+    def on_delete(self, evt=None):
         url = self.get_selected_url()
         if url is None:
             messagebox.showwarning(title="Warning", message="Select a table first")
@@ -320,7 +322,7 @@ class App:
             self.load_tables()
             self.refresh_table_list()
 
-    def on_clear(self, evt):
+    def on_clear(self, evt=None):
         if len(self.table_list) == 0:
             return
         if messagebox.askyesno(title="Clear", message="Remove ALL tables from the list?"):
@@ -328,7 +330,7 @@ class App:
             self.load_tables()
             self.refresh_table_list()
 
-    def on_settings(self, evt):
+    def on_settings(self, evt=None):
         t = Toplevel(self.ui_top)
         t.wm_title("Settings")
         uif_settings = Frame(t)
@@ -349,7 +351,7 @@ class App:
         ui_input_proxyHttp.insert(0, self.settings.proxyHttp)
         ui_input_proxyHttps.insert(0, self.settings.proxyHttps)
 
-        def on_save(evt):
+        def on_save(evt=None):
             proxyHttp = str(ui_input_proxyHttp.get()).strip()
             proxyHttps = str(ui_input_proxyHttps.get()).strip()
             if (len(proxyHttp) > 0 and proxyHttp[0:4].casefold() != "http" or
@@ -365,7 +367,7 @@ class App:
                 return
             t.destroy()
 
-        ui_btn_save.bind("<ButtonPress>", on_save)
+        ui_btn_save.configure(command=on_save)
 
     def run(self):
         self.ui_top.mainloop()
